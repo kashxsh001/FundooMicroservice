@@ -58,6 +58,11 @@ pipeline {
             steps {
                 sh '''
                     set -eu
+                    # Apply the additive NotesDb migration before starting the new Notes API image.
+                    kubectl --namespace fundoo exec -i deployment/postgres -- \
+                        sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d NotesDb' \
+                        < scripts/notes-concurrency-migration.sql
+
                     kubectl --namespace fundoo set image deployment/user-api user-api="$DOCKER_HUB_USER/fundoo-user:$IMAGE_TAG"
                     kubectl --namespace fundoo set image deployment/notes-api notes-api="$DOCKER_HUB_USER/fundoo-notes:$IMAGE_TAG"
                     kubectl --namespace fundoo set image deployment/notification-api notification-api="$DOCKER_HUB_USER/fundoo-notification:$IMAGE_TAG"

@@ -14,5 +14,8 @@ namespace Fundoo.Notes.Api.Contracts.Requests
         public string? Color { get; set; }
 
         public bool IsPinned { get; set; }
+
+        [Range(1, long.MaxValue)]
+        public long Version { get; set; }
     }
 }

@@ -45,7 +45,8 @@ data:
       is_archived boolean NOT NULL DEFAULT false,
       is_trashed boolean NOT NULL DEFAULT false,
       created_at_utc timestamp with time zone NOT NULL,
-      updated_at_utc timestamp with time zone NOT NULL
+      updated_at_utc timestamp with time zone NOT NULL,
+      version bigint NOT NULL DEFAULT 1
     );
     CREATE INDEX IF NOT EXISTS ix_notes_user_id ON notes (user_id);
     CREATE TABLE IF NOT EXISTS labels (
@@ -59,6 +60,14 @@ data:
       label_id uuid NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
       PRIMARY KEY (note_id, label_id)
     );
+    CREATE TABLE IF NOT EXISTS note_collaborators (
+      note_id uuid NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+      user_id uuid NOT NULL,
+      shared_by_user_id uuid NOT NULL,
+      created_at_utc timestamp with time zone NOT NULL DEFAULT now(),
+      PRIMARY KEY (note_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS ix_note_collaborators_user_id ON note_collaborators (user_id);
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

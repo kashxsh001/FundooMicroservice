@@ -87,3 +87,29 @@ Register and login using POST requests with JSON bodies. The login response retu
 ## Database initialization note
 
 PostgreSQL runs the SQL files only when its data directory is empty. If this PVC has already been initialized, the ConfigMap SQL changes do not run automatically. Check the schema before retrying. For an existing database, back it up and apply the required SQL manually; do not delete the PVC to force initialization if it contains data.
+
+## Note sharing and concurrent edits
+
+Notes include an integer `version`. Every response that contains a note returns its current `version`. A client must send the version it read when performing a mutation. The database compares and increments it atomically. If another mutation has already advanced the version, the API returns `409 Conflict` with the latest note and version; the client should show the conflict and let the user reload/reconcile rather than silently overwrite.
+
+The owner can add or remove collaborators using their Fundoo user IDs. Collaborators have edit access in this implementation. Reads, note edits, archive/trash/restore, label attach/detach, and collaborator changes all participate in version checks. This implementation detects stale edits; it does not automatically merge two edits to different fields.
+
+### Existing NotesDb upgrade
+
+The Jenkins deployment stage runs the additive migration `scripts/notes-concurrency-migration.sql` before it updates the Notes API image. It adds `notes.version` with a default of `1` and creates `note_collaborators`; it preserves existing notes. Do not delete `postgres-pvc`. For a manual deployment, apply the migration first from the repository root on the VM:
+
+```bash
+kubectl --namespace fundoo exec -i deployment/postgres -- \
+  sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d NotesDb' \
+  < scripts/notes-concurrency-migration.sql
+```
+
+Then deploy the new Notes API image. New installations also create the version column and collaborator table through `k8s/10-data.yaml`.
+
+### API changes
+
+- `GET /api/notes` and `GET /api/notes/{id}` include `version` in each note.
+- `PUT /api/notes/{id}` requires `version` in its JSON body, for example: `{"title":"Updated title","content":"Updated content","color":null,"isPinned":false,"version":3}`.
+- Archive, unarchive, trash, restore, delete, attach-label, and detach-label requests require `?expectedVersion=<version>`.
+- `GET /api/notes/{id}/collaborators` lists collaborator user IDs. `POST` to the same path accepts `{"collaboratorUserId":"<guid>","version":3}`. `DELETE /api/notes/{id}/collaborators/{collaboratorUserId}` requires `?expectedVersion=<version>`.
+- A stale version returns `409 Conflict`; clients should use `currentNote.version` for the next edit after the user has reviewed the returned current note.

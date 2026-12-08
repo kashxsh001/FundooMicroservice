@@ -8,7 +8,7 @@ namespace Fundoo.Notes.Application.Interfaces
         Task<IReadOnlyList<Label>> GetAllAsync(Guid userId, CancellationToken cancellationToken = default);
         Task<bool> UpdateAsync(Guid labelId, Guid userId, string name, CancellationToken cancellationToken = default);
         Task<bool> DeleteAsync(Guid labelId, Guid userId, CancellationToken cancellationToken = default);
-        Task<bool> AttachToNoteAsync(Guid noteId, Guid labelId, Guid userId, CancellationToken cancellationToken = default);
-        Task<bool> DetachFromNoteAsync(Guid noteId, Guid labelId, Guid userId, CancellationToken cancellationToken = default);
+        Task<Fundoo.Notes.Application.Models.NoteMutationResult> AttachToNoteAsync(Guid noteId, Guid labelId, Guid userId, long expectedVersion, CancellationToken cancellationToken = default);
+        Task<Fundoo.Notes.Application.Models.NoteMutationResult> DetachFromNoteAsync(Guid noteId, Guid labelId, Guid userId, long expectedVersion, CancellationToken cancellationToken = default);
     }
 }

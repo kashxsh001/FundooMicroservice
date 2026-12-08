@@ -12,6 +12,7 @@
         public bool IsTrashed { get; set; }
         public DateTime CreatedAtUtc { get; set; }
         public DateTime UpdatedAtUtc { get; set; }
+        public long Version { get; set; }
         public List<NoteLabel> NoteLabels { get; set; } = new();
     }
 }

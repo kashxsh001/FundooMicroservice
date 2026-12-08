@@ -2,6 +2,7 @@
 using Fundoo.Notes.Api.Contracts.Response;
 using Fundoo.Notes.Application.Interfaces;
 using Fundoo.Notes.Domain.Entity;
+using Fundoo.Notes.Application.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
@@ -142,11 +143,8 @@ namespace Fundoo.Notes.Api.Controllers
 
             try
             {
-                var updated = await _notesService.UpdateAsync(note, cancellationToken);
-                if (!updated)
-                    return NotFound(new { message = "Note not found or cannot be updated." });
-
-                return Ok(new { isSuccess = true, message = "Note updated successfully." });
+                var result = await _notesService.UpdateAsync(note, userId, request.Version, cancellationToken);
+                return await MutationResponse(result, id, userId, request.Version, "Note updated successfully.", cancellationToken);
             }
             catch (ArgumentException ex)
             {
@@ -155,92 +153,127 @@ namespace Fundoo.Notes.Api.Controllers
         }
 
         [HttpPut("{id:guid}/archive")]
-        public Task<IActionResult> ArchiveNote(Guid id, CancellationToken cancellationToken)
-            => ChangeArchiveStatus(id, true, cancellationToken);
+        public Task<IActionResult> ArchiveNote(Guid id, [FromQuery] long? expectedVersion, CancellationToken cancellationToken)
+            => ChangeArchiveStatus(id, expectedVersion, true, cancellationToken);
 
         [HttpPut("{id:guid}/unarchive")]
-        public Task<IActionResult> UnarchiveNote(Guid id, CancellationToken cancellationToken)
-            => ChangeArchiveStatus(id, false, cancellationToken);
+        public Task<IActionResult> UnarchiveNote(Guid id, [FromQuery] long? expectedVersion, CancellationToken cancellationToken)
+            => ChangeArchiveStatus(id, expectedVersion, false, cancellationToken);
 
         [HttpPut("{id:guid}/trash")]
-        public Task<IActionResult> TrashNote(Guid id, CancellationToken cancellationToken)
-            => ChangeTrashStatus(id, true, cancellationToken);
+        public Task<IActionResult> TrashNote(Guid id, [FromQuery] long? expectedVersion, CancellationToken cancellationToken)
+            => ChangeTrashStatus(id, expectedVersion, true, cancellationToken);
 
         [HttpPut("{id:guid}/restore")]
-        public Task<IActionResult> RestoreNote(Guid id, CancellationToken cancellationToken)
-            => ChangeTrashStatus(id, false, cancellationToken);
+        public Task<IActionResult> RestoreNote(Guid id, [FromQuery] long? expectedVersion, CancellationToken cancellationToken)
+            => ChangeTrashStatus(id, expectedVersion, false, cancellationToken);
 
         [HttpDelete("{id:guid}")]
-        public async Task<IActionResult> DeleteNote(Guid id, CancellationToken cancellationToken)
+        public async Task<IActionResult> DeleteNote(Guid id, [FromQuery] long? expectedVersion, CancellationToken cancellationToken)
         {
             if (!TryGetUserId(out var userId))
                 return Unauthorized(new { message = "Invalid user token." });
 
-            var deleted = await _notesService.DeleteAsync(id, userId, cancellationToken);
-            if (!deleted)
-                return NotFound(new { message = "Note not found or must be moved to trash before deletion." });
-
-            return Ok(new { isSuccess = true, message = "Note permanently deleted." });
+            if (expectedVersion is null or < 1)
+                return BadRequest(new { message = "expectedVersion query parameter is required." });
+            var result = await _notesService.DeleteAsync(id, userId, expectedVersion.Value, cancellationToken);
+            return await MutationResponse(result, id, userId, expectedVersion.Value, "Note permanently deleted.", cancellationToken);
         }
 
         [HttpPut("{noteId:guid}/labels/{labelId:guid}")]
-        public async Task<IActionResult> AttachLabel(Guid noteId, Guid labelId, CancellationToken cancellationToken)
+        public async Task<IActionResult> AttachLabel(Guid noteId, Guid labelId, [FromQuery] long? expectedVersion, CancellationToken cancellationToken)
         {
             if (!TryGetUserId(out var userId))
                 return Unauthorized(new { message = "Invalid user token." });
 
-            var attached = await _labelsService.AttachToNoteAsync(noteId, labelId, userId, cancellationToken);
-            if (!attached)
-                return NotFound(new { message = "Note or label not found." });
-
-            return Ok(new { isSuccess = true, message = "Label attached to note successfully." });
+            if (expectedVersion is null or < 1)
+                return BadRequest(new { message = "expectedVersion query parameter is required." });
+            var result = await _labelsService.AttachToNoteAsync(noteId, labelId, userId, expectedVersion.Value, cancellationToken);
+            return await MutationResponse(result, noteId, userId, expectedVersion.Value, "Label attached to note successfully.", cancellationToken);
         }
 
         [HttpDelete("{noteId:guid}/labels/{labelId:guid}")]
-        public async Task<IActionResult> DetachLabel(Guid noteId, Guid labelId, CancellationToken cancellationToken)
+        public async Task<IActionResult> DetachLabel(Guid noteId, Guid labelId, [FromQuery] long? expectedVersion, CancellationToken cancellationToken)
         {
             if (!TryGetUserId(out var userId))
                 return Unauthorized(new { message = "Invalid user token." });
 
-            var detached = await _labelsService.DetachFromNoteAsync(noteId, labelId, userId, cancellationToken);
-            if (!detached)
-                return NotFound(new { message = "Note-label association not found." });
-
-            return Ok(new { isSuccess = true, message = "Label removed from note successfully." });
+            if (expectedVersion is null or < 1)
+                return BadRequest(new { message = "expectedVersion query parameter is required." });
+            var result = await _labelsService.DetachFromNoteAsync(noteId, labelId, userId, expectedVersion.Value, cancellationToken);
+            return await MutationResponse(result, noteId, userId, expectedVersion.Value, "Label removed from note successfully.", cancellationToken);
         }
 
-        private async Task<IActionResult> ChangeArchiveStatus(Guid id, bool isArchived,
+        [HttpGet("{id:guid}/collaborators")]
+        public async Task<IActionResult> GetCollaborators(Guid id, CancellationToken cancellationToken)
+        {
+            if (!TryGetUserId(out var userId)) return Unauthorized(new { message = "Invalid user token." });
+            var collaborators = await _notesService.GetCollaboratorsAsync(id, userId, cancellationToken);
+            return collaborators is null
+                ? NotFound(new { message = "Note not found." })
+                : Ok(new { isSuccess = true, data = collaborators });
+        }
+
+        [HttpPost("{id:guid}/collaborators")]
+        public async Task<IActionResult> AddCollaborator(Guid id, [FromBody] AddCollaboratorRequest request, CancellationToken cancellationToken)
+        {
+            if (!TryGetUserId(out var userId)) return Unauthorized(new { message = "Invalid user token." });
+            if (request.CollaboratorUserId == Guid.Empty) return BadRequest(new { message = "collaboratorUserId must be a valid user ID." });
+            if (request.CollaboratorUserId == userId) return BadRequest(new { message = "The owner is already a collaborator." });
+            var result = await _notesService.AddCollaboratorAsync(id, userId, request.CollaboratorUserId, request.Version, cancellationToken);
+            return await MutationResponse(result, id, userId, request.Version, "Collaborator added successfully.", cancellationToken);
+        }
+
+        [HttpDelete("{id:guid}/collaborators/{collaboratorUserId:guid}")]
+        public async Task<IActionResult> RemoveCollaborator(Guid id, Guid collaboratorUserId,
+            [FromQuery] long? expectedVersion, CancellationToken cancellationToken)
+        {
+            if (!TryGetUserId(out var userId)) return Unauthorized(new { message = "Invalid user token." });
+            if (expectedVersion is null or < 1) return BadRequest(new { message = "expectedVersion query parameter is required." });
+            var result = await _notesService.RemoveCollaboratorAsync(id, userId, collaboratorUserId, expectedVersion.Value, cancellationToken);
+            return await MutationResponse(result, id, userId, expectedVersion.Value, "Collaborator removed successfully.", cancellationToken);
+        }
+
+        private async Task<IActionResult> ChangeArchiveStatus(Guid id, long? expectedVersion, bool isArchived,
             CancellationToken cancellationToken)
         {
             if (!TryGetUserId(out var userId))
                 return Unauthorized(new { message = "Invalid user token." });
-
-            var updated = await _notesService.SetArchivedAsync(id, userId, isArchived, cancellationToken);
-            if (!updated)
-                return NotFound(new { message = "Note not found or cannot be archived." });
-
-            return Ok(new
-            {
-                isSuccess = true,
-                message = isArchived ? "Note archived successfully." : "Note unarchived successfully."
-            });
+            if (expectedVersion is null or < 1) return BadRequest(new { message = "expectedVersion query parameter is required." });
+            var result = await _notesService.SetArchivedAsync(id, userId, expectedVersion.Value, isArchived, cancellationToken);
+            return await MutationResponse(result, id, userId, expectedVersion.Value,
+                isArchived ? "Note archived successfully." : "Note unarchived successfully.", cancellationToken);
         }
 
-        private async Task<IActionResult> ChangeTrashStatus(Guid id, bool isTrashed,
+        private async Task<IActionResult> ChangeTrashStatus(Guid id, long? expectedVersion, bool isTrashed,
             CancellationToken cancellationToken)
         {
             if (!TryGetUserId(out var userId))
                 return Unauthorized(new { message = "Invalid user token." });
+            if (expectedVersion is null or < 1) return BadRequest(new { message = "expectedVersion query parameter is required." });
+            var result = await _notesService.SetTrashedAsync(id, userId, expectedVersion.Value, isTrashed, cancellationToken);
+            return await MutationResponse(result, id, userId, expectedVersion.Value,
+                isTrashed ? "Note moved to trash successfully." : "Note restored successfully.", cancellationToken);
+        }
 
-            var updated = await _notesService.SetTrashedAsync(id, userId, isTrashed, cancellationToken);
-            if (!updated)
-                return NotFound(new { message = "Note not found." });
-
-            return Ok(new
+        private async Task<IActionResult> MutationResponse(NoteMutationResult result, Guid noteId, Guid userId,
+            long expectedVersion, string successMessage, CancellationToken cancellationToken)
+        {
+            if (result.Status == NoteMutationStatus.NotFound)
+                return NotFound(new { isSuccess = false, message = "Note not found or you do not have access." });
+            if (result.Status == NoteMutationStatus.Conflict)
             {
-                isSuccess = true,
-                message = isTrashed ? "Note moved to trash successfully." : "Note restored successfully."
-            });
+                var latest = result.CurrentNote ?? await _notesService.GetByIdAsync(noteId, userId, cancellationToken);
+                return Conflict(new
+                {
+                    isSuccess = false,
+                    message = "The note changed after you loaded it, or its current state does not allow this action. Reload the latest version and try again.",
+                    expectedVersion,
+                    currentVersion = result.CurrentVersion ?? latest?.Version,
+                    currentNote = latest is null ? null : MapToResponse(latest)
+                });
+            }
+            return Ok(new { isSuccess = true, message = successMessage, version = result.CurrentVersion });
         }
 
         // Reads the user id ("sub") from the JWT.
@@ -262,6 +295,7 @@ namespace Fundoo.Notes.Api.Controllers
             IsTrashed = note.IsTrashed,
             CreatedAtUtc = note.CreatedAtUtc,
             UpdatedAtUtc = note.UpdatedAtUtc,
+            Version = note.Version,
             Labels = note.NoteLabels
                 .Where(nl => nl.Label != null)
                 .Select(nl => new NoteLabelResponse { Id = nl.Label.Id, Name = nl.Label.Name })
