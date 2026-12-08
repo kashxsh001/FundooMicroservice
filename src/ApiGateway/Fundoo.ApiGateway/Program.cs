@@ -63,6 +63,14 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+
+app.UseSwaggerUI(options =>
+{
+    options.RoutePrefix = "swagger";
+    options.SwaggerEndpoint("/swagger/user/v1/swagger.json", "Fundoo User API");
+    options.SwaggerEndpoint("/swagger/notes/v1/swagger.json", "Fundoo Notes API");
+});
+
 app.UseRateLimiter();   // must be before MapReverseProxy
 app.MapReverseProxy();
 

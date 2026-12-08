@@ -134,11 +134,8 @@ app.UseExceptionHandler(errorApp => errorApp.Run(async ctx =>
         data = (object?)null
     });
 }));
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
+app.UseSwagger();
+app.UseSwaggerUI();
 
 app.UseHttpsRedirection();//Redirect HTTP requests to HTTPS
 //app.UseRouting(); // 1. Matches the incoming URL to a controller action
